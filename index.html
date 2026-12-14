@@ -48,6 +48,9 @@ nav button.on{color:var(--ac);font-weight:600}
 .wide{overflow-x:auto}
 .face img{max-width:100%;max-height:34vh;object-fit:contain;border-radius:10px;margin:8px auto}
 .sync{font-size:13px;color:var(--mut);margin:-6px 0 12px}
+.leech{font-size:13px;color:var(--hard);background:rgba(217,138,31,.12);border-radius:10px;padding:6px 10px;margin-bottom:8px;text-align:center}
+.kbd{font-size:12px;color:var(--mut);margin-top:8px;text-align:center}
+@media (hover:none){.kbd{display:none}}
 </style>
 </head>
 <body>
@@ -61,7 +64,7 @@ var SB_URL="https://rguofpgralshrzjdjvqa.supabase.co",SB_KEY="sb_publishable__E8
 var CFG=!!(SB_URL&&SB_KEY&&window.supabase);
 var KEY="anki-lite-v1",STEPS=[1,10],NEWLIM=20,DAY=864e5,MIN=6e4;
 var S={cards:[],decks:["默认"],log:{},gone:{}};
-var view="home",deck=null,q=[],cur=null,shown=false,filt="";
+var view="home",deck=null,q=[],cur=null,shown=false,filt="",editing=false,undoStack=[],composing=false;
 function load(){try{var r=localStorage.getItem(KEY);if(r)S=JSON.parse(r)}catch(e){}S.gone=S.gone||{};
  if(!S.cards.length&&!localStorage.getItem(KEY+"-seen")){
   [["abandon","放弃；遗弃"],["ubiquitous","无处不在的"],["mitigate","减轻；缓和"],["ambiguous","模棱两可的"],["scrutinize","仔细审查"]].forEach(function(c){addCard("示例",c[0],c[1],"","",1)});
@@ -71,67 +74,88 @@ function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2
 function addCard(d,f,b,fi,bi,seed){if(S.decks.indexOf(d)<0)S.decks.push(d);var c={id:uid(),deck:d,f:f,b:b,fi:fi||"",bi:bi||"",st:"new",ease:2.5,ivl:0,due:0,step:0,lapses:0};if(!seed)c.t=Date.now();S.cards.push(c);save();if(!seed)qpush(c.id);return c}
 function imgSrc(v){return v?(v.indexOf("s:")===0?SB_URL+"/storage/v1/object/public/card-images/"+v.slice(2):v):""}
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
-function today(){return new Date().toISOString().slice(0,10)}
+function today(){var d=new Date(Date.now()-4*3600e3);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
+function nextDayAt(days){var d=new Date(Date.now()-4*3600e3);return new Date(d.getFullYear(),d.getMonth(),d.getDate()+days,4,0,0,0).getTime()}
+function fuzzIvl(ivl){if(ivl<3)return ivl;var r=Math.max(1,Math.round(ivl*.05));return Math.max(2,ivl+Math.floor(Math.random()*(r*2+1))-r)}
+function shuffle(a){for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1)),t=a[i];a[i]=a[j];a[j]=t}return a}
 function newDone(d){return (S.log[today()+"|"+d])||0}
-function counts(d){var n=0,l=0,r=0,now=Date.now();S.cards.forEach(function(c){if(c.deck!==d)return;
+function counts(d){var n=0,l=0,r=0,now=Date.now();S.cards.forEach(function(c){if(c.deck!==d||c.susp)return;
  if(c.st==="new")n++;else if(c.st==="learn"){if(c.due<=now+20*MIN)l++}else if(c.due<=now)r++});
  return{n:Math.max(0,Math.min(n,NEWLIM-newDone(d))),l:l,r:r}}
 function fmt(ms){var m=ms/MIN;if(m<1)return"<1分";if(m<60)return Math.round(m)+"分";var h=m/60;if(h<24)return Math.round(h)+"时";var d=h/24;if(d<30)return Math.round(d)+"天";if(d<365)return(d/30).toFixed(1)+"月";return(d/365).toFixed(1)+"年"}
-// 调度：类似 Anki 的 SM-2 变体
-function sched(c,g){var o={st:c.st,ease:c.ease,ivl:c.ivl,step:c.step,lapses:c.lapses},iv;
+// 调度：Anki v3 风格 SM-2（凌晨 4 点换日 + Fuzz + 逾期奖励 + 学习期 Hard 梯度）
+function sched(c,g,doFuzz){var o={st:c.st,ease:c.ease,ivl:c.ivl,step:c.step,lapses:c.lapses},iv,isRev=false;
  if(c.st==="new"||c.st==="learn"){
   if(g===0){o.st="learn";o.step=0;iv=STEPS[0]*MIN}
-  else if(g===1){o.st="learn";iv=STEPS[Math.min(c.st==="new"?0:c.step,STEPS.length-1)]*MIN}
-  else if(g===2){var s=(c.st==="new"?0:c.step)+1;if(s>=STEPS.length){o.st="review";o.ivl=c.lapses?Math.max(1,c.ivl):1;iv=o.ivl*DAY}else{o.st="learn";o.step=s;iv=STEPS[s]*MIN}}
-  else{o.st="review";o.ivl=c.lapses?Math.max(2,c.ivl):4;iv=o.ivl*DAY}
+  else if(g===1){o.st="learn";var idx=c.st==="new"?0:c.step;var hm=(idx===0&&STEPS.length>1)?(STEPS[0]+STEPS[1])/2:(idx===0?STEPS[0]*1.5:STEPS[Math.min(idx,STEPS.length-1)]);iv=hm*MIN}
+  else if(g===2){var s=(c.st==="new"?0:c.step)+1;if(s>=STEPS.length){o.st="review";o.ivl=c.lapses?Math.max(1,c.ivl):1;isRev=true}else{o.st="learn";o.step=s;iv=STEPS[s]*MIN}}
+  else{o.st="review";o.ivl=c.lapses?Math.max(2,c.ivl):4;isRev=true}
  }else{
+  var delay=Math.max(0,Math.floor((Date.now()-(c.due||Date.now()))/DAY));
   if(g===0){o.lapses++;o.ease=Math.max(1.3,c.ease-.2);o.st="learn";o.step=0;o.ivl=Math.max(1,Math.round(c.ivl*.5));iv=STEPS[0]*MIN}
-  else if(g===1){o.ease=Math.max(1.3,c.ease-.15);o.ivl=Math.max(c.ivl+1,Math.round(c.ivl*1.2));iv=o.ivl*DAY}
-  else if(g===2){o.ivl=Math.max(c.ivl+1,Math.round(c.ivl*c.ease));iv=o.ivl*DAY}
-  else{o.ease=c.ease+.15;o.ivl=Math.max(c.ivl+2,Math.round(c.ivl*c.ease*1.3));iv=o.ivl*DAY}}
- o.due=Date.now()+iv;o.iv=iv;return o}
-function buildQ(){var now=Date.now(),L=[],R=[],N=[];S.cards.forEach(function(c){if(c.deck!==deck)return;
+  else if(g===1){o.ease=Math.max(1.3,c.ease-.15);o.ivl=Math.max(c.ivl+1,Math.round((c.ivl+delay/4)*1.2));isRev=true}
+  else if(g===2){o.ivl=Math.max(c.ivl+1,Math.round((c.ivl+delay/2)*c.ease));isRev=true}
+  else{o.ease=c.ease+.15;o.ivl=Math.max(c.ivl+2,Math.round((c.ivl+delay)*c.ease*1.3));isRev=true}}
+ if(isRev){if(doFuzz)o.ivl=fuzzIvl(o.ivl);iv=o.ivl*DAY;o.due=nextDayAt(o.ivl)}else{o.due=Date.now()+iv}
+ o.iv=iv;return o}
+function buildQ(){var now=Date.now(),L=[],R=[],N=[];S.cards.forEach(function(c){if(c.deck!==deck||c.susp)return;
  if(c.st==="learn"){if(c.due<=now+20*MIN)L.push(c)}else if(c.st==="review"){if(c.due<=now)R.push(c)}else N.push(c)});
  var lim=Math.max(0,NEWLIM-newDone(deck));N=N.slice(0,lim);
  L.sort(function(a,b){return a.due-b.due});
+ shuffle(R);
  q=L.concat(R,N)}
 function nextCard(){var now=Date.now();
- var l=S.cards.filter(function(c){return c.deck===deck&&c.st==="learn"&&c.due<=now+20*MIN}).sort(function(a,b){return a.due-b.due});
- var rest=q.filter(function(c){return c.st!=="learn"&&c.id&&S.cards.indexOf(c)>=0});
- if(l.length&&(l[0].due<=now||!rest.length))cur=l[0];else cur=rest[0]||null;shown=false}
-function study(d){deck=d;buildQ();view="study";nextCard();render()}
-function grade(g){var c=cur,o=sched(c,g);if(c.st==="new"){var k=today()+"|"+c.deck;S.log[k]=(S.log[k]||0)+1}
+ var l=S.cards.filter(function(c){return c.deck===deck&&!c.susp&&c.st==="learn"&&c.due<=now+20*MIN}).sort(function(a,b){return a.due-b.due});
+ var rest=q.filter(function(c){return !c.susp&&c.st!=="learn"&&c.id&&S.cards.indexOf(c)>=0});
+ if(l.length&&(l[0].due<=now||!rest.length))cur=l[0];else cur=rest[0]||null;shown=false;editing=false}
+function study(d){deck=d;undoStack=[];editing=false;buildQ();view="study";nextCard();render()}
+function grade(g){var c=cur,k=c.st==="new"?today()+"|"+c.deck:null;
+ undoStack.push({id:c.id,prev:cp(c),logKey:k,prevLog:k?(S.log[k]||0):0});if(undoStack.length>20)undoStack.shift();
+ var o=sched(c,g,true);if(k)S.log[k]=(S.log[k]||0)+1;
  c.st=o.st;c.ease=o.ease;c.ivl=o.ivl;c.step=o.step;c.lapses=o.lapses;c.due=o.due;c.t=Date.now();save();qpush(c.id);
  q=q.filter(function(x){return x.id!==c.id});nextCard();render()}
+function undo(){if(!undoStack.length)return;var u=undoStack.pop(),c=S.cards.filter(function(x){return x.id===u.id})[0];if(!c)return;
+ Object.assign(c,u.prev);c.t=Date.now();if(u.logKey){if(u.prevLog)S.log[u.logKey]=u.prevLog;else delete S.log[u.logKey]}
+ save();qpush(c.id);if(q.indexOf(c)<0)q.unshift(c);cur=c;shown=false;editing=false;render()}
 function render(){var a=document.getElementById("app"),h="";
  if(view==="home"){h="<h1>牌组</h1>"+syncLine();
   S.decks.forEach(function(d){var c=counts(d),t=S.cards.filter(function(x){return x.deck===d}).length;
    h+='<div class="deck" data-study="'+esc(d)+'"><div class="nm">'+esc(d)+'<div class="mut">共 '+t+' 张</div></div><div class="cnt"><span class="n '+(c.n?"":"z")+'">'+c.n+'</span><span class="l '+(c.l?"":"z")+'">'+c.l+'</span><span class="r '+(c.r?"":"z")+'">'+c.r+'</span></div></div>'});
   h+='<p class="mut">蓝：新卡 · 红：学习中 · 绿：待复习。点牌组开始。</p>'}
  else if(view==="study"){
-  if(!cur){var w=S.cards.filter(function(c){return c.deck===deck&&c.st==="learn"}).length;
-   h='<div class="center"><div style="font-size:48px">🎉</div><h1>今天完成了</h1><p class="mut">'+(w?"还有 "+w+" 张在等待下一次学习间隔。":"这个牌组暂时没有要复习的卡片。")+'</p><button class="p" data-act="home">返回牌组</button></div>'}
+  if(!cur){var w=S.cards.filter(function(c){return c.deck===deck&&!c.susp&&c.st==="learn"}).length;
+   h='<div class="center"><div style="font-size:48px">🎉</div><h1>今天完成了</h1><p class="mut">'+(w?"还有 "+w+" 张在等待下一次学习间隔。":"这个牌组暂时没有要复习的卡片。")+'</p><div class="row" style="justify-content:center">'+(undoStack.length?'<button data-act="undo">撤销上一张</button>':"")+'<button class="p" data-act="home">返回牌组</button></div></div>'}
+  else if(editing){var c=cur;
+   h='<h1>编辑卡片</h1><div class="box"><label>正面</label><textarea id="sef">'+esc(c.f)+'</textarea><label>背面</label><textarea id="seb">'+esc(c.b)+'</textarea><div class="row"><button class="p" data-act="savesedit" style="flex:1">保存</button><button data-act="cancelsedit">取消</button></div></div>'}
   else{var c=cur,cn=counts(deck);
    h='<div class="study"><div class="top"><span>'+esc(deck)+'</span><span><b class="n">'+cn.n+'</b> · <b class="l">'+cn.l+'</b> · <b class="r">'+cn.r+'</b></span></div>';
+   if(c.lapses>=8)h+='<div class="leech">⚠️ 该卡已遗忘 '+c.lapses+' 次（水蛭卡），建议点击下方「编辑」拆分或改写</div>';
    h+='<div class="face" data-act="flip"><div>'+esc(c.f)+'</div>'+(c.fi?'<img src="'+esc(imgSrc(c.fi))+'" alt="">':"")+(shown?'<hr><div class="bk">'+esc(c.b)+'</div>'+(c.bi?'<img src="'+esc(imgSrc(c.bi))+'" alt="">':""):"")+'</div>';
    if(!shown)h+='<button class="p show" data-act="flip">显示答案</button>';
    else{var nm=["重来","困难","良好","简单"],cl=["again","hard","good","easy"];h+='<div class="btns">';
-    for(var g=0;g<4;g++)h+='<button data-g="'+g+'" style="color:var(--'+cl[g]+')">'+nm[g]+'<small>'+fmt(sched(c,g).iv)+'</small></button>';h+="</div>"}
-   h+='<div class="row" style="margin-top:12px"><button data-act="home">退出</button></div></div>'}}
+    for(var g=0;g<4;g++)h+='<button data-g="'+g+'" style="color:var(--'+cl[g]+')">'+nm[g]+'<small>'+fmt(sched(c,g,false).iv)+'</small></button>';h+="</div>"}
+   h+='<div class="row" style="margin-top:12px"><button data-act="home">退出</button>'+(undoStack.length?'<button data-act="undo">撤销</button>':"")+'<button data-act="sedit">编辑</button><button data-act="susp">暂停</button></div><div class="kbd">快捷键：空格翻面/良好 · 1-4 评分 · Ctrl+Z 撤销</div></div>'}}
  else if(view==="add"){var o=S.decks.map(function(d){return"<option>"+esc(d)+"</option>"}).join("");
   h='<h1>添加卡片</h1><div class="box"><label>牌组（可输入新名称）</label><input id="ad" list="dl" value="'+esc(deck||S.decks[0])+'"><datalist id="dl">'+o+'</datalist><label>正面（文字，可再加一张图片）</label><textarea id="af"></textarea><input type="file" id="afi" accept="image/*"><label>背面</label><textarea id="ab"></textarea><input type="file" id="abi" accept="image/*"><button class="p" data-act="add" style="width:100%">添加</button></div>'}
- else if(view==="browse"){h='<h1>浏览</h1><input id="fq" placeholder="搜索正面或背面" value="'+esc(filt)+'">';
-  var L=S.cards.filter(function(c){var s=filt.toLowerCase();return !s||c.f.toLowerCase().indexOf(s)>=0||c.b.toLowerCase().indexOf(s)>=0}).slice(0,200);
-  L.forEach(function(c){var tag=c.st==="new"?"新":c.st==="learn"?"学习":"间隔 "+c.ivl+"天";
-   h+='<div class="box"><div class="row"><div class="t"><b>'+esc(c.f)+'</b></div><span class="mut">'+tag+'</span></div><div class="mut">'+(c.fi||c.bi?"🖼 ":"")+esc(c.b)+' · '+esc(c.deck)+'</div><div class="row" style="margin-top:8px"><button data-edit="'+c.id+'">编辑</button><button class="d" data-del="'+c.id+'">删除</button></div></div>'});
-  if(!L.length)h+='<p class="mut center">没有卡片</p>'}
+ else if(view==="browse"){h='<h1>浏览</h1><input id="fq" placeholder="搜索正面或背面" value="'+esc(filt)+'"><div id="blist">'+browseListHtml()+'</div>'}
  else if(view==="more"){h='<h1>更多</h1><div class="box"><b>导入</b><p class="mut">每行一张卡，正面和背面用 Tab 或英文逗号分隔（可直接粘贴 Anki 导出的纯文本）。</p><label>导入到牌组</label><input id="id" value="'+esc(deck||S.decks[0])+'"><textarea id="it" placeholder="apple&#9;苹果"></textarea><button class="p" data-act="imp" style="width:100%">导入</button></div>'+
-  '<div class="box">'+authBox()+'</div><div class="box"><b>手动备份</b><p class="mut">可复制保存备份（含文字和图片引用）：</p><textarea id="ex" readonly>'+esc(JSON.stringify(S))+'</textarea><button data-act="copy" style="width:100%;margin-bottom:8px">复制备份</button><button data-act="restore" style="width:100%">用上面内容恢复（可粘贴旧备份）</button></div>'+
+  '<div class="box">'+authBox()+'</div><div class="box"><b>手动备份</b><p class="mut">可复制保存备份，或直接粘贴旧备份后点恢复：</p><textarea id="ex">'+esc(JSON.stringify(S))+'</textarea><button data-act="copy" style="width:100%;margin-bottom:8px">复制备份</button><button data-act="restore" style="width:100%">用上面内容恢复（可粘贴旧备份）</button></div>'+
   '<div class="box"><button class="d" data-act="reset" style="width:100%">清空所有数据（需再点一次确认）</button></div>'}
  a.innerHTML=h;
  var tabs=[["home","牌组"],["add","添加"],["browse","浏览"],["more","更多"]];
  document.getElementById("nav").innerHTML=tabs.map(function(t){return'<button data-v="'+t[0]+'" class="'+((view===t[0]||(view==="study"&&t[0]==="home"))?"on":"")+'">'+t[1]+"</button>"}).join("")}
+function browseListHtml(){var s=filt.toLowerCase(),L=S.cards.filter(function(c){return !s||c.f.toLowerCase().indexOf(s)>=0||c.b.toLowerCase().indexOf(s)>=0}).slice(0,200),h="";
+ L.forEach(function(c){var tag=(c.susp?"已暂停 · ":"")+(c.st==="new"?"新":c.st==="learn"?"学习":"间隔 "+c.ivl+"天");
+  h+='<div class="box"><div class="row"><div class="t"><b>'+esc(c.f)+'</b></div><span class="mut">'+tag+'</span></div><div class="mut">'+(c.fi||c.bi?"🖼 ":"")+esc(c.b)+' · '+esc(c.deck)+'</div><div class="row" style="margin-top:8px"><button data-edit="'+c.id+'">编辑</button><button data-susp="'+c.id+'">'+(c.susp?"恢复":"暂停")+'</button><button class="d" data-del="'+c.id+'">删除</button></div></div>'});
+ return h||'<p class="mut center">没有卡片</p>'}
 var DB=null,UID=null,EMAIL="",ERR="",SY="off",dirty={},meta=false,ready=false,tmr=null;
+function syncKey(){return KEY+"-sync-"+UID}
+function getLastSync(){try{return +(localStorage.getItem(syncKey())||0)}catch(e){return 0}}
+function setLastSync(t){try{localStorage.setItem(syncKey(),String(t))}catch(e){}}
+function rmImgs(cards){if(!(DB&&UID))return;var ps=[];cards.forEach(function(c){if(c.fi&&c.fi.indexOf("s:")===0)ps.push(c.fi.slice(2));if(c.bi&&c.bi.indexOf("s:")===0)ps.push(c.bi.slice(2))});if(ps.length)DB.storage.from("card-images").remove(ps).catch(function(){})}
+function dataUrlToBlob(u){var p=u.split(","),m=(p[0].match(/:(.*?);/)||[])[1]||"image/jpeg",b=atob(p[1]),n=b.length,a=new Uint8Array(n);while(n--)a[n]=b.charCodeAt(n);return new Blob([a],{type:m})}
+function upDataUrl(u){if(!u||u.indexOf("data:image/")!==0||!(DB&&UID))return Promise.resolve(u);var p=UID+"/"+uid()+uid()+".jpg";
+ return DB.storage.from("card-images").upload(p,dataUrlToBlob(u),{contentType:"image/jpeg"}).then(function(r){return r.error?u:"s:"+p}).catch(function(){return u})}
 function syncText(){return{off:"",syncing:"同步中…",ok:"已同步。",err:"同步失败："+ERR+"。数据仍保存在本机，修好后点“立即同步”重试。"}[SY]}
 function syncLine(){return'<div class="sync">'+({off:"📱 仅本机（在“更多”里登录后同步）",syncing:"☁️ 同步中…",ok:"☁️ 已同步",err:"⚠️ 同步失败（数据在本机）"}[SY])+"</div>"}
 function authBox(){
@@ -141,26 +165,37 @@ function authBox(){
 function cp(o){return JSON.parse(JSON.stringify(o))}
 function qpush(id){dirty[id]=1;meta=true;if(DB&&UID&&ready){clearTimeout(tmr);tmr=setTimeout(flush,800)}}
 function refresh(){if(view==="home"||view==="more")render()}
-function flush(){if(!DB||!UID||!ready)return;var ids=Object.keys(dirty),ps=[],rows;dirty={};
- rows=ids.map(function(id){var c=S.cards.filter(function(x){return x.id===id})[0];
-  return c?{user_id:UID,id:id,data:cp(c),t:c.t||0,deleted:false}:{user_id:UID,id:id,data:{},t:S.gone[id]||Date.now(),deleted:true}});
- for(var i=0;i<rows.length;i+=200)ps.push(DB.from("cards").upsert(rows.slice(i,i+200)));
- if(meta){meta=false;ps.push(DB.from("meta").upsert({user_id:UID,data:{decks:S.decks,log:S.log},t:Date.now()}))}
- if(!ps.length)return;SY="syncing";
- Promise.all(ps).then(function(rs){var bad=rs.filter(function(r){return r.error})[0];if(bad)throw bad.error;SY="ok";refresh()}).catch(function(e){SY="err";ERR=(e&&e.message)||String(e);ids.forEach(function(i){dirty[i]=1});meta=true;refresh()})}
-function fetchAll(){var out=[];function go(from){return DB.from("cards").select("id,data,t,deleted").range(from,from+999).then(function(r){if(r.error)throw r.error;out=out.concat(r.data);return r.data.length===1000?go(from+1000):out})}return go(0)}
-function pull(){if(!DB||!UID)return Promise.resolve();SY="syncing";refresh();
- return Promise.all([fetchAll(),DB.from("meta").select("data,t").maybeSingle()]).then(function(r){
+function flush(){if(!DB||!UID||!ready)return;var ids=Object.keys(dirty),doMeta=meta;dirty={};meta=false;
+ if(!ids.length&&!doMeta)return;SY="syncing";
+ var upImgs=ids.map(function(id){var c=S.cards.filter(function(x){return x.id===id})[0];
+  if(!c||((!c.fi||c.fi.indexOf("data:image/")!==0)&&(!c.bi||c.bi.indexOf("data:image/")!==0)))return Promise.resolve();
+  return Promise.all([upDataUrl(c.fi),upDataUrl(c.bi)]).then(function(r){if(r[0]!==c.fi||r[1]!==c.bi){c.fi=r[0];c.bi=r[1];save()}})});
+ Promise.all(upImgs).then(function(){
+  var ps=[],rows=ids.map(function(id){var c=S.cards.filter(function(x){return x.id===id})[0];
+   return c?{user_id:UID,id:id,data:cp(c),t:c.t||0,deleted:false}:{user_id:UID,id:id,data:{},t:S.gone[id]||Date.now(),deleted:true}});
+  for(var i=0;i<rows.length;i+=200)ps.push(DB.from("cards").upsert(rows.slice(i,i+200)));
+  if(doMeta)ps.push(DB.from("meta").upsert({user_id:UID,data:{decks:S.decks,log:S.log},t:Date.now()}));
+  return Promise.all(ps)}).then(function(rs){var bad=rs.filter(function(r){return r.error})[0];if(bad)throw bad.error;SY="ok";refresh()}).catch(function(e){SY="err";ERR=(e&&e.message)||String(e);ids.forEach(function(i){dirty[i]=1});if(doMeta)meta=true;refresh()})}
+function fetchAll(since){var out=[];function go(from){var q=DB.from("cards").select("id,data,t,deleted");if(since>0)q=q.gte("t",Math.max(0,since-60000));
+ return q.order("t",{ascending:true}).range(from,from+999).then(function(r){if(r.error)throw r.error;out=out.concat(r.data);return r.data.length===1000?go(from+1000):out})}return go(0)}
+function pull(full){if(!DB||!UID)return Promise.resolve();SY="syncing";refresh();var since=full?0:getLastSync();
+ return Promise.all([fetchAll(since),DB.from("meta").select("data,t").maybeSingle()]).then(function(r){
   S.cards.forEach(function(c){if(!c.t&&c.deck!=="示例")c.t=1});
-  var cloud={};
-  r[0].forEach(function(row){var o;if(row.deleted)o={id:row.id,x:1,t:row.t};else{o=cp(row.data);o.id=row.id;o.t=row.t}
+  var cloud={},maxT=since;
+  r[0].forEach(function(row){if(row.t>maxT)maxT=row.t;var o;if(row.deleted)o={id:row.id,x:1,t:row.t};else{o=cp(row.data);o.id=row.id;o.t=row.t}
    cloud[o.id]=o.t||0;
    var i=-1;S.cards.forEach(function(c,k){if(c.id===o.id)i=k});
    if(o.x){if(i>=0&&(S.cards[i].t||0)<=o.t)S.cards.splice(i,1);if((S.gone[o.id]||0)<o.t)S.gone[o.id]=o.t;return}
    if(S.gone[o.id]&&S.gone[o.id]>=(o.t||0))return;
    if(i<0)S.cards.push(o);else if((o.t||0)>(S.cards[i].t||0))S.cards[i]=o});
-  S.cards.forEach(function(c){if(c.t&&(cloud[c.id]===undefined||c.t>cloud[c.id]))dirty[c.id]=1});
-  Object.keys(S.gone).forEach(function(id){if(cloud[id]===undefined||cloud[id]<S.gone[id])dirty[id]=1});
+  if(since===0){
+   S.cards.forEach(function(c){if(c.t&&(cloud[c.id]===undefined||c.t>cloud[c.id]))dirty[c.id]=1});
+   Object.keys(S.gone).forEach(function(id){if(cloud[id]===undefined||cloud[id]<S.gone[id])dirty[id]=1});
+  }else{
+   S.cards.forEach(function(c){if(c.t&&c.t>since&&(cloud[c.id]===undefined||c.t>cloud[c.id]))dirty[c.id]=1});
+   Object.keys(S.gone).forEach(function(id){if(S.gone[id]>since&&(cloud[id]===undefined||cloud[id]<S.gone[id]))dirty[id]=1});
+  }
+  if(maxT>0)setLastSync(maxT);
   var m=r[1].data;if(m){var md=m.data||{};(md.decks||[]).forEach(function(x){if(S.decks.indexOf(x)<0)S.decks.push(x)});var lg=md.log||{};for(var k in lg)S.log[k]=Math.max(S.log[k]||0,lg[k])}
   S.cards.forEach(function(c){if(S.decks.indexOf(c.deck)<0)S.decks.push(c.deck)});
   meta=true;save();ready=true;SY="ok";flush();refresh()}).catch(function(e){SY="err";ERR=(e&&e.message)||String(e);refresh()})}
@@ -175,16 +210,22 @@ function putImg(file){if(!(DB&&UID))return toData(file);
  return shrink(file,1200,.8).then(function(b){var p=UID+"/"+uid()+uid()+".jpg";return DB.storage.from("card-images").upload(p,b,{contentType:"image/jpeg"}).then(function(r){if(r.error)throw r.error;return"s:"+p})}).catch(function(){return toData(file)})}
 document.addEventListener("visibilitychange",function(){if(!document.hidden&&ready)pull()});
 var resetArm=false;
-document.addEventListener("click",function(e){var t=e.target.closest("[data-v],[data-study],[data-act],[data-g],[data-del],[data-edit]");if(!t)return;
- if(t.dataset.v){view=t.dataset.v;render();return}
+document.addEventListener("click",function(e){var t=e.target.closest("[data-v],[data-study],[data-act],[data-g],[data-del],[data-edit],[data-susp]");if(!t)return;
+ if(t.dataset.v){view=t.dataset.v;editing=false;render();return}
  if(t.dataset.study!==undefined){study(t.dataset.study);return}
  if(t.dataset.g!==undefined){grade(+t.dataset.g);return}
- if(t.dataset.del){if(t.dataset.armed){var id=t.dataset.del;S.gone[id]=Date.now();S.cards=S.cards.filter(function(c){return c.id!==id});save();qpush(id);render()}else{t.dataset.armed=1;t.textContent="再点确认删除"}return}
+ if(t.dataset.susp){var cs=S.cards.filter(function(x){return x.id===t.dataset.susp})[0];if(cs){cs.susp=!cs.susp;cs.t=Date.now();save();qpush(cs.id);render()}return}
+ if(t.dataset.del){if(t.dataset.armed){var id=t.dataset.del,dc=S.cards.filter(function(c){return c.id===id});rmImgs(dc);S.gone[id]=Date.now();S.cards=S.cards.filter(function(c){return c.id!==id});save();qpush(id);render()}else{t.dataset.armed=1;t.textContent="再点确认删除"}return}
  if(t.dataset.edit){var c=S.cards.filter(function(x){return x.id===t.dataset.edit})[0],box=t.closest(".box");
   box.innerHTML='<input id="ef" value="'+esc(c.f)+'"><textarea id="eb">'+esc(c.b)+'</textarea><button class="p" data-act="saveedit" data-id="'+c.id+'">保存</button>';return}
  var a=t.dataset.act;
- if(a==="home"){view="home";render()}
+ if(a==="home"){view="home";editing=false;render()}
  else if(a==="flip"){if(cur&&!shown){shown=true;render()}}
+ else if(a==="undo"){undo()}
+ else if(a==="sedit"){if(cur){editing=true;render()}}
+ else if(a==="cancelsedit"){editing=false;render()}
+ else if(a==="savesedit"){if(cur){cur.f=document.getElementById("sef").value;cur.b=document.getElementById("seb").value;cur.t=Date.now();save();qpush(cur.id);editing=false;render()}}
+ else if(a==="susp"){if(cur){cur.susp=true;cur.t=Date.now();save();qpush(cur.id);q=q.filter(function(x){return x.id!==cur.id});nextCard();render()}}
  else if(a==="add"){var f=document.getElementById("af").value.trim(),b=document.getElementById("ab").value.trim(),d=document.getElementById("ad").value.trim()||"默认";
   var ff=document.getElementById("afi").files[0],bf=document.getElementById("abi").files[0];
   if((!f&&!ff)||(!b&&!bf))return;t.disabled=true;t.textContent="保存中…";
@@ -200,12 +241,20 @@ document.addEventListener("click",function(e){var t=e.target.closest("[data-v],[
    if(r.error){am.textContent=r.error.message;return}
    if(!r.data.session)am.textContent="注册成功，请先到邮箱点确认链接再登录（或在 Supabase 里关闭邮箱确认）"}).catch(function(){am.textContent="网络错误，请重试"})}
  else if(a==="logout"){DB.auth.signOut()}
- else if(a==="sync"){if(DB&&UID)pull().then(function(){render()})}
+ else if(a==="sync"){if(DB&&UID)pull(true).then(function(){render()})}
  else if(a==="copy"){var x=document.getElementById("ex");x.select();try{document.execCommand("copy");t.textContent="已复制"}catch(err){}}
  else if(a==="restore"){try{var o=JSON.parse(document.getElementById("ex").value);if(o&&o.cards&&o.decks){var nw=Date.now(),old=S.cards,g=S.gone||{};S=o;S.gone=g;S.cards.forEach(function(c){c.t=nw;qpush(c.id)});old.forEach(function(c){if(!S.cards.some(function(x){return x.id===c.id})){S.gone[c.id]=nw;qpush(c.id)}});save();view="home";render()}}catch(err){t.textContent="内容无效"}}
- else if(a==="reset"){if(resetArm){var nw2=Date.now(),g2=S.gone;S.cards.forEach(function(c){g2[c.id]=nw2;qpush(c.id)});S={cards:[],decks:["默认"],log:{},gone:g2};save();try{localStorage.setItem(KEY+"-seen","1")}catch(err){}resetArm=false;view="home";render()}else{resetArm=true;t.textContent="确认清空？再点一次"}}
+ else if(a==="reset"){if(resetArm){var nw2=Date.now(),g2=S.gone;rmImgs(S.cards);S.cards.forEach(function(c){g2[c.id]=nw2;qpush(c.id)});S={cards:[],decks:["默认"],log:{},gone:g2};save();try{localStorage.setItem(KEY+"-seen","1")}catch(err){}resetArm=false;view="home";render()}else{resetArm=true;t.textContent="确认清空？再点一次"}}
 });
-document.addEventListener("input",function(e){if(e.target.id==="fq"){filt=e.target.value;var p=e.target.selectionStart;render();var el=document.getElementById("fq");el.focus();el.setSelectionRange(p,p)}});
+document.addEventListener("compositionstart",function(e){if(e.target.id==="fq")composing=true});
+document.addEventListener("compositionend",function(e){if(e.target.id==="fq"){composing=false;filt=e.target.value;var bl=document.getElementById("blist");if(bl)bl.innerHTML=browseListHtml()}});
+document.addEventListener("input",function(e){if(e.target.id==="fq"&&!composing){filt=e.target.value;var bl=document.getElementById("blist");if(bl)bl.innerHTML=browseListHtml()}});
+document.addEventListener("keydown",function(e){if(view!=="study"||editing)return;
+ var tag=e.target&&e.target.tagName;if(tag==="INPUT"||tag==="TEXTAREA"||tag==="SELECT")return;
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){if(undoStack.length){e.preventDefault();undo()}return}
+ if(e.ctrlKey||e.metaKey||e.altKey||!cur)return;
+ if(e.key===" "||e.key==="Enter"){e.preventDefault();if(!shown){shown=true;render()}else grade(2)}
+ else if(shown&&e.key>="1"&&e.key<="4"){e.preventDefault();grade(+e.key-1)}});
 load();render();initSync();
 </script>
 </body>
