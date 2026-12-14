@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>复习卡 · 间隔重复</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#f6f5f1">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+--bg:#f6f5f1;--card:#fff;--tx:#1d1d1b;--mut:#76736b;--ln:#e3e0d8;--ac:#2f6fed;--again:#d64545;--hard:#d98a1f;--good:#2e9d5b;--easy:#2f6fed}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#141414;--card:#1e1e1e;--tx:#ececea;--mut:#9a978f;--ln:#2e2e2c;--ac:#6b9bff;--again:#ef6b6b;--hard:#e8a64a;--good:#52c27f;--easy:#6b9bff}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#141414;--card:#1e1e1e;--tx:#ececea;--mut:#9a978f;--ln:#2e2e2c;--ac:#6b9bff;--again:#ef6b6b;--hard:#e8a64a;--good:#52c27f;--easy:#6b9bff}
+html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:16px/1.5 -apple-system,"PingFang SC","Noto Sans SC",system-ui,sans-serif}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);background:var(--bg);z-index:10}
+#app{max-width:560px;margin:0 auto;padding:16px 16px 88px}
+h1{font-size:22px;margin:8px 0 14px}
+.deck,.box{background:var(--card);border:1px solid var(--ln);border-radius:14px;padding:14px;margin-bottom:10px}
+.deck{display:flex;align-items:center;gap:10px}
+.deck .nm{flex:1;font-weight:600}
+.cnt{display:flex;gap:10px;font-size:14px;font-variant-numeric:tabular-nums}
+.n{color:var(--ac)}.l{color:var(--again)}.r{color:var(--good)}.z{opacity:.35}
+button{font:inherit;color:inherit;border:1px solid var(--ln);background:var(--card);border-radius:12px;padding:10px 14px}
+button.p{background:var(--ac);border-color:var(--ac);color:#fff}
+button.d{color:var(--again)}
+input,textarea,select{width:100%;font:inherit;color:inherit;background:var(--card);border:1px solid var(--ln);border-radius:12px;padding:10px 12px;margin:4px 0 10px}
+textarea{min-height:90px;resize:vertical}
+label{font-size:13px;color:var(--mut)}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--ln);padding-bottom:env(safe-area-inset-bottom,0px)}
+nav button{flex:1;border:0;border-radius:0;background:none;padding:12px 0;color:var(--mut);font-size:13px}
+nav button.on{color:var(--ac);font-weight:600}
+.study{display:flex;flex-direction:column;min-height:calc(100vh - 130px)}
+.top{display:flex;justify-content:space-between;color:var(--mut);font-size:14px;margin-bottom:10px}
+.face{flex:1;background:var(--card);border:1px solid var(--ln);border-radius:18px;padding:24px 20px;display:flex;flex-direction:column;justify-content:center;font-size:22px;text-align:center;white-space:pre-wrap;word-break:break-word;overflow:auto}
+.face hr{width:100%;border:0;border-top:1px dashed var(--ln);margin:18px 0}
+.face .bk{font-size:20px}
+.btns{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}
+.btns button{display:flex;flex-direction:column;align-items:center;padding:10px 0;font-weight:600}
+.btns small{font-weight:400;color:var(--mut);font-size:12px}
+.show{margin-top:12px;width:100%;padding:16px;font-size:17px}
+.row{display:flex;gap:8px;align-items:center}
+.row .t{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mut{color:var(--mut);font-size:13px}
+.center{text-align:center;padding:40px 0}
+.wide{overflow-x:auto}
+.face img{max-width:100%;max-height:34vh;object-fit:contain;border-radius:10px;margin:8px auto}
+.sync{font-size:13px;color:var(--mut);margin:-6px 0 12px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<nav id="nav"></nav>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+/* ===== 配置：把 Supabase 的 Project URL 和 anon key 填在下面的引号里 ===== */
+var SB_URL="https://rguofpgralshrzjdjvqa.supabase.co",SB_KEY="sb_publishable__E8ZBLDBwMT33Ucl0AWS7Q_soXOtbny";
+/* ====================================================================== */
+var CFG=!!(SB_URL&&SB_KEY&&window.supabase);
+var KEY="anki-lite-v1",STEPS=[1,10],NEWLIM=20,DAY=864e5,MIN=6e4;
+var S={cards:[],decks:["默认"],log:{},gone:{}};
+var view="home",deck=null,q=[],cur=null,shown=false,filt="";
+function load(){try{var r=localStorage.getItem(KEY);if(r)S=JSON.parse(r)}catch(e){}S.gone=S.gone||{};
+ if(!S.cards.length&&!localStorage.getItem(KEY+"-seen")){
+  [["abandon","放弃；遗弃"],["ubiquitous","无处不在的"],["mitigate","减轻；缓和"],["ambiguous","模棱两可的"],["scrutinize","仔细审查"]].forEach(function(c){addCard("示例",c[0],c[1],"","",1)});
+  try{localStorage.setItem(KEY+"-seen","1")}catch(e){}}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,6)}
+function addCard(d,f,b,fi,bi,seed){if(S.decks.indexOf(d)<0)S.decks.push(d);var c={id:uid(),deck:d,f:f,b:b,fi:fi||"",bi:bi||"",st:"new",ease:2.5,ivl:0,due:0,step:0,lapses:0};if(!seed)c.t=Date.now();S.cards.push(c);save();if(!seed)qpush(c.id);return c}
+function imgSrc(v){return v?(v.indexOf("s:")===0?SB_URL+"/storage/v1/object/public/card-images/"+v.slice(2):v):""}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+function today(){return new Date().toISOString().slice(0,10)}
+function newDone(d){return (S.log[today()+"|"+d])||0}
+function counts(d){var n=0,l=0,r=0,now=Date.now();S.cards.forEach(function(c){if(c.deck!==d)return;
+ if(c.st==="new")n++;else if(c.st==="learn"){if(c.due<=now+20*MIN)l++}else if(c.due<=now)r++});
+ return{n:Math.max(0,Math.min(n,NEWLIM-newDone(d))),l:l,r:r}}
+function fmt(ms){var m=ms/MIN;if(m<1)return"<1分";if(m<60)return Math.round(m)+"分";var h=m/60;if(h<24)return Math.round(h)+"时";var d=h/24;if(d<30)return Math.round(d)+"天";if(d<365)return(d/30).toFixed(1)+"月";return(d/365).toFixed(1)+"年"}
+// 调度：类似 Anki 的 SM-2 变体
+function sched(c,g){var o={st:c.st,ease:c.ease,ivl:c.ivl,step:c.step,lapses:c.lapses},iv;
+ if(c.st==="new"||c.st==="learn"){
+  if(g===0){o.st="learn";o.step=0;iv=STEPS[0]*MIN}
+  else if(g===1){o.st="learn";iv=STEPS[Math.min(c.st==="new"?0:c.step,STEPS.length-1)]*MIN}
+  else if(g===2){var s=(c.st==="new"?0:c.step)+1;if(s>=STEPS.length){o.st="review";o.ivl=c.lapses?Math.max(1,c.ivl):1;iv=o.ivl*DAY}else{o.st="learn";o.step=s;iv=STEPS[s]*MIN}}
+  else{o.st="review";o.ivl=c.lapses?Math.max(2,c.ivl):4;iv=o.ivl*DAY}
+ }else{
+  if(g===0){o.lapses++;o.ease=Math.max(1.3,c.ease-.2);o.st="learn";o.step=0;o.ivl=Math.max(1,Math.round(c.ivl*.5));iv=STEPS[0]*MIN}
+  else if(g===1){o.ease=Math.max(1.3,c.ease-.15);o.ivl=Math.max(c.ivl+1,Math.round(c.ivl*1.2));iv=o.ivl*DAY}
+  else if(g===2){o.ivl=Math.max(c.ivl+1,Math.round(c.ivl*c.ease));iv=o.ivl*DAY}
+  else{o.ease=c.ease+.15;o.ivl=Math.max(c.ivl+2,Math.round(c.ivl*c.ease*1.3));iv=o.ivl*DAY}}
+ o.due=Date.now()+iv;o.iv=iv;return o}
+function buildQ(){var now=Date.now(),L=[],R=[],N=[];S.cards.forEach(function(c){if(c.deck!==deck)return;
+ if(c.st==="learn"){if(c.due<=now+20*MIN)L.push(c)}else if(c.st==="review"){if(c.due<=now)R.push(c)}else N.push(c)});
+ var lim=Math.max(0,NEWLIM-newDone(deck));N=N.slice(0,lim);
+ L.sort(function(a,b){return a.due-b.due});
+ q=L.concat(R,N)}
+function nextCard(){var now=Date.now();
+ var l=S.cards.filter(function(c){return c.deck===deck&&c.st==="learn"&&c.due<=now+20*MIN}).sort(function(a,b){return a.due-b.due});
+ var rest=q.filter(function(c){return c.st!=="learn"&&c.id&&S.cards.indexOf(c)>=0});
+ if(l.length&&(l[0].due<=now||!rest.length))cur=l[0];else cur=rest[0]||null;shown=false}
+function study(d){deck=d;buildQ();view="study";nextCard();render()}
+function grade(g){var c=cur,o=sched(c,g);if(c.st==="new"){var k=today()+"|"+c.deck;S.log[k]=(S.log[k]||0)+1}
+ c.st=o.st;c.ease=o.ease;c.ivl=o.ivl;c.step=o.step;c.lapses=o.lapses;c.due=o.due;c.t=Date.now();save();qpush(c.id);
+ q=q.filter(function(x){return x.id!==c.id});nextCard();render()}
+function render(){var a=document.getElementById("app"),h="";
+ if(view==="home"){h="<h1>牌组</h1>"+syncLine();
+  S.decks.forEach(function(d){var c=counts(d),t=S.cards.filter(function(x){return x.deck===d}).length;
+   h+='<div class="deck" data-study="'+esc(d)+'"><div class="nm">'+esc(d)+'<div class="mut">共 '+t+' 张</div></div><div class="cnt"><span class="n '+(c.n?"":"z")+'">'+c.n+'</span><span class="l '+(c.l?"":"z")+'">'+c.l+'</span><span class="r '+(c.r?"":"z")+'">'+c.r+'</span></div></div>'});
+  h+='<p class="mut">蓝：新卡 · 红：学习中 · 绿：待复习。点牌组开始。</p>'}
+ else if(view==="study"){
+  if(!cur){var w=S.cards.filter(function(c){return c.deck===deck&&c.st==="learn"}).length;
+   h='<div class="center"><div style="font-size:48px">🎉</div><h1>今天完成了</h1><p class="mut">'+(w?"还有 "+w+" 张在等待下一次学习间隔。":"这个牌组暂时没有要复习的卡片。")+'</p><button class="p" data-act="home">返回牌组</button></div>'}
+  else{var c=cur,cn=counts(deck);
+   h='<div class="study"><div class="top"><span>'+esc(deck)+'</span><span><b class="n">'+cn.n+'</b> · <b class="l">'+cn.l+'</b> · <b class="r">'+cn.r+'</b></span></div>';
+   h+='<div class="face" data-act="flip"><div>'+esc(c.f)+'</div>'+(c.fi?'<img src="'+esc(imgSrc(c.fi))+'" alt="">':"")+(shown?'<hr><div class="bk">'+esc(c.b)+'</div>'+(c.bi?'<img src="'+esc(imgSrc(c.bi))+'" alt="">':""):"")+'</div>';
+   if(!shown)h+='<button class="p show" data-act="flip">显示答案</button>';
+   else{var nm=["重来","困难","良好","简单"],cl=["again","hard","good","easy"];h+='<div class="btns">';
+    for(var g=0;g<4;g++)h+='<button data-g="'+g+'" style="color:var(--'+cl[g]+')">'+nm[g]+'<small>'+fmt(sched(c,g).iv)+'</small></button>';h+="</div>"}
+   h+='<div class="row" style="margin-top:12px"><button data-act="home">退出</button></div></div>'}}
+ else if(view==="add"){var o=S.decks.map(function(d){return"<option>"+esc(d)+"</option>"}).join("");
+  h='<h1>添加卡片</h1><div class="box"><label>牌组（可输入新名称）</label><input id="ad" list="dl" value="'+esc(deck||S.decks[0])+'"><datalist id="dl">'+o+'</datalist><label>正面（文字，可再加一张图片）</label><textarea id="af"></textarea><input type="file" id="afi" accept="image/*"><label>背面</label><textarea id="ab"></textarea><input type="file" id="abi" accept="image/*"><button class="p" data-act="add" style="width:100%">添加</button></div>'}
+ else if(view==="browse"){h='<h1>浏览</h1><input id="fq" placeholder="搜索正面或背面" value="'+esc(filt)+'">';
+  var L=S.cards.filter(function(c){var s=filt.toLowerCase();return !s||c.f.toLowerCase().indexOf(s)>=0||c.b.toLowerCase().indexOf(s)>=0}).slice(0,200);
+  L.forEach(function(c){var tag=c.st==="new"?"新":c.st==="learn"?"学习":"间隔 "+c.ivl+"天";
+   h+='<div class="box"><div class="row"><div class="t"><b>'+esc(c.f)+'</b></div><span class="mut">'+tag+'</span></div><div class="mut">'+(c.fi||c.bi?"🖼 ":"")+esc(c.b)+' · '+esc(c.deck)+'</div><div class="row" style="margin-top:8px"><button data-edit="'+c.id+'">编辑</button><button class="d" data-del="'+c.id+'">删除</button></div></div>'});
+  if(!L.length)h+='<p class="mut center">没有卡片</p>'}
+ else if(view==="more"){h='<h1>更多</h1><div class="box"><b>导入</b><p class="mut">每行一张卡，正面和背面用 Tab 或英文逗号分隔（可直接粘贴 Anki 导出的纯文本）。</p><label>导入到牌组</label><input id="id" value="'+esc(deck||S.decks[0])+'"><textarea id="it" placeholder="apple&#9;苹果"></textarea><button class="p" data-act="imp" style="width:100%">导入</button></div>'+
+  '<div class="box">'+authBox()+'</div><div class="box"><b>手动备份</b><p class="mut">可复制保存备份（含文字和图片引用）：</p><textarea id="ex" readonly>'+esc(JSON.stringify(S))+'</textarea><button data-act="copy" style="width:100%;margin-bottom:8px">复制备份</button><button data-act="restore" style="width:100%">用上面内容恢复（可粘贴旧备份）</button></div>'+
+  '<div class="box"><button class="d" data-act="reset" style="width:100%">清空所有数据（需再点一次确认）</button></div>'}
+ a.innerHTML=h;
+ var tabs=[["home","牌组"],["add","添加"],["browse","浏览"],["more","更多"]];
+ document.getElementById("nav").innerHTML=tabs.map(function(t){return'<button data-v="'+t[0]+'" class="'+((view===t[0]||(view==="study"&&t[0]==="home"))?"on":"")+'">'+t[1]+"</button>"}).join("")}
+var DB=null,UID=null,EMAIL="",ERR="",SY="off",dirty={},meta=false,ready=false,tmr=null;
+function syncText(){return{off:"",syncing:"同步中…",ok:"已同步。",err:"同步失败："+ERR+"。数据仍保存在本机，修好后点“立即同步”重试。"}[SY]}
+function syncLine(){return'<div class="sync">'+({off:"📱 仅本机（在“更多”里登录后同步）",syncing:"☁️ 同步中…",ok:"☁️ 已同步",err:"⚠️ 同步失败（数据在本机）"}[SY])+"</div>"}
+function authBox(){
+ if(!CFG)return'<b>云同步</b><p class="mut">还没配置。请把 Supabase 的网址和 key 填到页面文件顶部。</p>';
+ if(UID)return'<b>云同步</b><p class="mut">已登录：'+esc(EMAIL)+'。'+syncText()+'</p><button data-act="sync" style="width:100%;margin-bottom:8px">立即同步</button><button data-act="logout" style="width:100%">退出登录</button>';
+ return'<b>云同步</b><p class="mut">登录后卡片和进度会同步到云端，在任何设备上用同一个邮箱登录即可。</p><input id="em" type="email" placeholder="邮箱" autocomplete="email"><input id="pw" type="password" placeholder="密码（至少 6 位）" autocomplete="current-password"><div class="row"><button class="p" data-act="login" style="flex:1">登录</button><button data-act="signup" style="flex:1">注册</button></div><p class="mut" id="am"></p>'}
+function cp(o){return JSON.parse(JSON.stringify(o))}
+function qpush(id){dirty[id]=1;meta=true;if(DB&&UID&&ready){clearTimeout(tmr);tmr=setTimeout(flush,800)}}
+function refresh(){if(view==="home"||view==="more")render()}
+function flush(){if(!DB||!UID||!ready)return;var ids=Object.keys(dirty),ps=[],rows;dirty={};
+ rows=ids.map(function(id){var c=S.cards.filter(function(x){return x.id===id})[0];
+  return c?{user_id:UID,id:id,data:cp(c),t:c.t||0,deleted:false}:{user_id:UID,id:id,data:{},t:S.gone[id]||Date.now(),deleted:true}});
+ for(var i=0;i<rows.length;i+=200)ps.push(DB.from("cards").upsert(rows.slice(i,i+200)));
+ if(meta){meta=false;ps.push(DB.from("meta").upsert({user_id:UID,data:{decks:S.decks,log:S.log},t:Date.now()}))}
+ if(!ps.length)return;SY="syncing";
+ Promise.all(ps).then(function(rs){var bad=rs.filter(function(r){return r.error})[0];if(bad)throw bad.error;SY="ok";refresh()}).catch(function(e){SY="err";ERR=(e&&e.message)||String(e);ids.forEach(function(i){dirty[i]=1});meta=true;refresh()})}
+function fetchAll(){var out=[];function go(from){return DB.from("cards").select("id,data,t,deleted").range(from,from+999).then(function(r){if(r.error)throw r.error;out=out.concat(r.data);return r.data.length===1000?go(from+1000):out})}return go(0)}
+function pull(){if(!DB||!UID)return Promise.resolve();SY="syncing";refresh();
+ return Promise.all([fetchAll(),DB.from("meta").select("data,t").maybeSingle()]).then(function(r){
+  S.cards.forEach(function(c){if(!c.t&&c.deck!=="示例")c.t=1});
+  var cloud={};
+  r[0].forEach(function(row){var o;if(row.deleted)o={id:row.id,x:1,t:row.t};else{o=cp(row.data);o.id=row.id;o.t=row.t}
+   cloud[o.id]=o.t||0;
+   var i=-1;S.cards.forEach(function(c,k){if(c.id===o.id)i=k});
+   if(o.x){if(i>=0&&(S.cards[i].t||0)<=o.t)S.cards.splice(i,1);if((S.gone[o.id]||0)<o.t)S.gone[o.id]=o.t;return}
+   if(S.gone[o.id]&&S.gone[o.id]>=(o.t||0))return;
+   if(i<0)S.cards.push(o);else if((o.t||0)>(S.cards[i].t||0))S.cards[i]=o});
+  S.cards.forEach(function(c){if(c.t&&(cloud[c.id]===undefined||c.t>cloud[c.id]))dirty[c.id]=1});
+  Object.keys(S.gone).forEach(function(id){if(cloud[id]===undefined||cloud[id]<S.gone[id])dirty[id]=1});
+  var m=r[1].data;if(m){var md=m.data||{};(md.decks||[]).forEach(function(x){if(S.decks.indexOf(x)<0)S.decks.push(x)});var lg=md.log||{};for(var k in lg)S.log[k]=Math.max(S.log[k]||0,lg[k])}
+  S.cards.forEach(function(c){if(S.decks.indexOf(c.deck)<0)S.decks.push(c.deck)});
+  meta=true;save();ready=true;SY="ok";flush();refresh()}).catch(function(e){SY="err";ERR=(e&&e.message)||String(e);refresh()})}
+function setSess(s){var id=s?s.user.id:null;if(id===UID)return;
+ if(id){UID=id;EMAIL=s.user.email||"";pull()}else{UID=null;EMAIL="";ready=false;SY="off";refresh()}}
+function initSync(){if(!CFG)return;DB=supabase.createClient(SB_URL,SB_KEY);
+ DB.auth.getSession().then(function(r){setSess(r.data.session)});
+ DB.auth.onAuthStateChange(function(ev,s){setSess(s)})}
+function shrink(file,max,q){return new Promise(function(res,rej){var im=new Image(),u=URL.createObjectURL(file);im.onload=function(){var s=Math.min(1,max/Math.max(im.width,im.height)),cv=document.createElement("canvas");cv.width=Math.round(im.width*s);cv.height=Math.round(im.height*s);cv.getContext("2d").drawImage(im,0,0,cv.width,cv.height);URL.revokeObjectURL(u);cv.toBlob(function(b){b?res(b):rej()},"image/jpeg",q)};im.onerror=rej;im.src=u})}
+function toData(file){return shrink(file,640,.6).then(function(b){return new Promise(function(res){var fr=new FileReader();fr.onload=function(){res(fr.result)};fr.readAsDataURL(b)})})}
+function putImg(file){if(!(DB&&UID))return toData(file);
+ return shrink(file,1200,.8).then(function(b){var p=UID+"/"+uid()+uid()+".jpg";return DB.storage.from("card-images").upload(p,b,{contentType:"image/jpeg"}).then(function(r){if(r.error)throw r.error;return"s:"+p})}).catch(function(){return toData(file)})}
+document.addEventListener("visibilitychange",function(){if(!document.hidden&&ready)pull()});
+var resetArm=false;
+document.addEventListener("click",function(e){var t=e.target.closest("[data-v],[data-study],[data-act],[data-g],[data-del],[data-edit]");if(!t)return;
+ if(t.dataset.v){view=t.dataset.v;render();return}
+ if(t.dataset.study!==undefined){study(t.dataset.study);return}
+ if(t.dataset.g!==undefined){grade(+t.dataset.g);return}
+ if(t.dataset.del){if(t.dataset.armed){var id=t.dataset.del;S.gone[id]=Date.now();S.cards=S.cards.filter(function(c){return c.id!==id});save();qpush(id);render()}else{t.dataset.armed=1;t.textContent="再点确认删除"}return}
+ if(t.dataset.edit){var c=S.cards.filter(function(x){return x.id===t.dataset.edit})[0],box=t.closest(".box");
+  box.innerHTML='<input id="ef" value="'+esc(c.f)+'"><textarea id="eb">'+esc(c.b)+'</textarea><button class="p" data-act="saveedit" data-id="'+c.id+'">保存</button>';return}
+ var a=t.dataset.act;
+ if(a==="home"){view="home";render()}
+ else if(a==="flip"){if(cur&&!shown){shown=true;render()}}
+ else if(a==="add"){var f=document.getElementById("af").value.trim(),b=document.getElementById("ab").value.trim(),d=document.getElementById("ad").value.trim()||"默认";
+  var ff=document.getElementById("afi").files[0],bf=document.getElementById("abi").files[0];
+  if((!f&&!ff)||(!b&&!bf))return;t.disabled=true;t.textContent="保存中…";
+  Promise.all([ff?putImg(ff):"",bf?putImg(bf):""]).then(function(r){addCard(d,f,b,r[0],r[1]);deck=d;view="add";render();document.getElementById("af").focus()}).catch(function(){t.disabled=false;t.textContent="图片处理失败，重试"})}
+ else if(a==="saveedit"){var c2=S.cards.filter(function(x){return x.id===t.dataset.id})[0];c2.f=document.getElementById("ef").value;c2.b=document.getElementById("eb").value;c2.t=Date.now();save();qpush(c2.id);render()}
+ else if(a==="imp"){var d2=document.getElementById("id").value.trim()||"默认",n=0;
+  document.getElementById("it").value.split(/\r?\n/).forEach(function(l){var p=l.indexOf("\t")>=0?l.split("\t"):l.split(/,(.+)/);if(p.length>=2&&p[0].trim()&&p[1].trim()){addCard(d2,p[0].trim(),p[1].trim());n++}});
+  deck=d2;view="home";render()}
+ else if(a==="login"||a==="signup"){var em=document.getElementById("em").value.trim(),pw=document.getElementById("pw").value,am=document.getElementById("am");
+  if(!em||pw.length<6){am.textContent="请填写邮箱，密码至少 6 位";return}
+  am.textContent="请稍候…";
+  (a==="login"?DB.auth.signInWithPassword({email:em,password:pw}):DB.auth.signUp({email:em,password:pw})).then(function(r){
+   if(r.error){am.textContent=r.error.message;return}
+   if(!r.data.session)am.textContent="注册成功，请先到邮箱点确认链接再登录（或在 Supabase 里关闭邮箱确认）"}).catch(function(){am.textContent="网络错误，请重试"})}
+ else if(a==="logout"){DB.auth.signOut()}
+ else if(a==="sync"){if(DB&&UID)pull().then(function(){render()})}
+ else if(a==="copy"){var x=document.getElementById("ex");x.select();try{document.execCommand("copy");t.textContent="已复制"}catch(err){}}
+ else if(a==="restore"){try{var o=JSON.parse(document.getElementById("ex").value);if(o&&o.cards&&o.decks){var nw=Date.now(),old=S.cards,g=S.gone||{};S=o;S.gone=g;S.cards.forEach(function(c){c.t=nw;qpush(c.id)});old.forEach(function(c){if(!S.cards.some(function(x){return x.id===c.id})){S.gone[c.id]=nw;qpush(c.id)}});save();view="home";render()}}catch(err){t.textContent="内容无效"}}
+ else if(a==="reset"){if(resetArm){var nw2=Date.now(),g2=S.gone;S.cards.forEach(function(c){g2[c.id]=nw2;qpush(c.id)});S={cards:[],decks:["默认"],log:{},gone:g2};save();try{localStorage.setItem(KEY+"-seen","1")}catch(err){}resetArm=false;view="home";render()}else{resetArm=true;t.textContent="确认清空？再点一次"}}
+});
+document.addEventListener("input",function(e){if(e.target.id==="fq"){filt=e.target.value;var p=e.target.selectionStart;render();var el=document.getElementById("fq");el.focus();el.setSelectionRange(p,p)}});
+load();render();initSync();
+</script>
+</body>
+</html>
